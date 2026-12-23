@@ -1,0 +1,18 @@
+{
+  "site": "QueryGuard — Open Agentic SQL Audit Studio",
+  "spec_profile": "0.3",
+  "manifest": "./agent-manifest.json",
+  "exports": [
+    {
+      "network": "queryguard",
+      "front_man": "queryguard_architect",
+      "definition": "./queryguard.network.json",
+      "bridge": "./bridge/action-bridge.html",
+      "readonly_actions": [
+        "audit_sql_schema",
+        "analyze_migration_locks",
+        "redact_sql_payload"
+      ]
+    }
+  ]
+}
