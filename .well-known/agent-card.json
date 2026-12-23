@@ -1,0 +1,34 @@
+{
+  "name": "QueryGuard",
+  "description": "Privacy-first Open Agentic Web studio for auditing SQL schemas, zero-downtime migration locks, missing foreign-key indexes, SQL injection sinks, and PII/DSN redaction directly in the browser.",
+  "url": "./",
+  "version": "1.0.0",
+  "protocolVersion": "0.3",
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false,
+    "stateTransitionHistory": true
+  },
+  "defaultInputModes": ["text/plain", "application/json"],
+  "defaultOutputModes": ["application/json", "text/markdown"],
+  "skills": [
+    {
+      "id": "audit_sql_schema",
+      "name": "Audit SQL Schema & Queries",
+      "description": "Runs 28 deterministic PostgreSQL/MySQL/SQLite static analysis rules returning severity, line number, risk score, ER graph, EXPLAIN plan hazards, and safe rewrites.",
+      "tags": ["sql", "schema", "database", "indexes", "security"]
+    },
+    {
+      "id": "analyze_migration_locks",
+      "name": "Analyze Migration Lock Risk",
+      "description": "Classifies DDL lock modes (ACCESS EXCLUSIVE, SHARE, SHARE ROW EXCLUSIVE) and emits expand-and-contract zero-downtime patches.",
+      "tags": ["postgres", "migrations", "locks", "zero-downtime"]
+    },
+    {
+      "id": "redact_sql_payload",
+      "name": "Redact SQL DSNs & PII Literals",
+      "description": "Scrubs connection strings, API keys, JWTs, emails, IPs, and sensitive string literals before optional LLM or peer calls.",
+      "tags": ["privacy", "redaction", "sly_data", "pii"]
+    }
+  ]
+}
