@@ -1,0 +1,54 @@
+# Canonical Neuro SAN HOCON authoring representation for QueryGuard
+# Resolved browser-loadable artifact: ./queryguard.network.json
+{
+  "metadata": {
+    "description": "QueryGuard: Privacy-first 4-agent SQL schema, zero-downtime migration lock, index advisor, and PII/DSN redaction studio (MVP Profile 0.3).",
+    "version": "1.0.0",
+    "license": "MIT"
+  },
+  "llm_config": {
+    "model_name": "alibaba/qwen3.8-flash",
+    "temperature": 0.1
+  },
+  "max_steps": 12,
+  "max_depth": 3,
+  "private_context": {
+    "default_policy": "deny",
+    "allowed_downstream": [],
+    "allowed_upstream": [],
+    "protected_keys": [
+      "raw_sql",
+      "dsn_credentials",
+      "redaction_map",
+      "tenant_identifier",
+      "byok_api_key"
+    ]
+  },
+  "tools": [
+    {
+      "name": "queryguard_architect",
+      "function": {
+        "description": "Front agent coordinating SQL audits, lock checks, index tuning, security review, and signed receipts."
+      },
+      "tools": [
+        "migration_lock_auditor",
+        "index_perf_optimizer",
+        "sql_security_reviewer",
+        "website_audit_sql_schema",
+        "website_save_audit_receipt"
+      ]
+    },
+    {
+      "name": "migration_lock_auditor",
+      "tools": ["website_analyze_migration_locks"]
+    },
+    {
+      "name": "index_perf_optimizer",
+      "tools": ["website_audit_sql_schema"]
+    },
+    {
+      "name": "sql_security_reviewer",
+      "tools": ["website_redact_sql_payload", "website_audit_sql_schema"]
+    }
+  ]
+}

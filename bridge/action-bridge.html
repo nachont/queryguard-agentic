@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>QueryGuard Action Bridge (MVP Profile 0.3)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+</head>
+<body style="margin:0; font-family: ui-monospace, monospace; background:#0b1120; color:#94a3b8; font-size:11.5px; padding:10px 12px; display:flex; align-items:center; height:100vh; box-sizing:border-box; overflow:hidden;">
+  <div style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Action Bridge ready: <code>audit_sql_schema</code>, <code>analyze_migration_locks</code>, <code>redact_sql_payload</code> (read-only)</div>
+  <script type="module">
+    import { analyzeSql, redactSql } from '../engine/sql-analyzer.js';
+
+    const READONLY_ACTIONS = {
+      audit_sql_schema: (args = {}) => {
+        if (typeof args.sql !== 'string') throw new Error('Expected string parameter "sql".');
+        const res = analyzeSql(args.sql, { dialect: args.dialect || 'postgresql' });
+        const { _slyData, ...safe } = res;
+        return safe;
+      },
+      analyze_migration_locks: (args = {}) => {
+        if (typeof args.sql !== 'string') throw new Error('Expected string parameter "sql".');
+        const res = analyzeSql(args.sql, { dialect: args.dialect || 'postgresql' });
+        return {
+          dialect: res.dialect,
+          peakLock: res.peakLock,
+          lockEvents: res.lockEvents,
+          safeRewrites: res.safeRewrites
+        };
+      },
+      redact_sql_payload: (args = {}) => {
+        if (typeof args.sql !== 'string') throw new Error('Expected string parameter "sql".');
+        const r = redactSql(args.sql, { preserveSchema: args.preserveSchema !== false });
+        return {
+          redactedSql: r.redactedSql,
+          redactionCount: r.redactionCount,
+          redactions: r.redactions
+        };
+      }
+    };
+
+    function dispatchMessage(msg) {
+      if (!msg || typeof msg !== 'object') {
+        return { ok: false, error: 'Malformed bridge request.' };
+      }
+      if (msg.type === 'queryguard:list_actions') {
+        return {
+          ok: true,
+          protocol: 'nsdeploy-action-bridge/v1',
+          network: 'queryguard',
+          callerOrigins: ['*'],
+          actions: Object.keys(READONLY_ACTIONS).map((name) => ({ name, effect: 'read' }))
+        };
+      }
+      if (msg.type === 'queryguard:call') {
+        const fn = READONLY_ACTIONS[msg.action];
+        if (!fn) {
+          return { ok: false, id: msg.id, error: `Action "${msg.action}" is not exposed (fail-closed; writes cannot run cross-origin).` };
+        }
+        try {
+          const result = fn(msg.args || {});
+          return { ok: true, id: msg.id, action: msg.action, result };
+        } catch (err) {
+          return { ok: false, id: msg.id, error: err.message };
+        }
+      }
+      return { ok: false, id: msg.id, error: `Unknown message type "${msg.type}".` };
+    }
+
+    // Support both MessageChannel (port-transferred) and standard postMessage
+    window.addEventListener('message', (event) => {
+      const data = event.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.type === 'queryguard:connect' && event.ports && event.ports[0]) {
+        const port = event.ports[0];
+        port.onmessage = (e) => port.postMessage(dispatchMessage(e.data));
+        port.start();
+        port.postMessage({ ok: true, type: 'queryguard:ready', actions: Object.keys(READONLY_ACTIONS) });
+        return;
+      }
+      if (typeof data.type === 'string' && data.type.startsWith('queryguard:')) {
+        const reply = dispatchMessage(data);
+        if (event.source && typeof event.source.postMessage === 'function') {
+          event.source.postMessage(reply, event.origin === 'null' ? '*' : event.origin);
+        }
+      }
+    });
+  </script>
+</body>
+</html>

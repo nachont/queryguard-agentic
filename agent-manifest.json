@@ -1,0 +1,88 @@
+{
+  "brand": "QueryGuard — Open Agentic SQL Audit Studio",
+  "networks": [
+    {
+      "name": "queryguard",
+      "front_man": "queryguard_architect",
+      "hocon": "./queryguard.network.json",
+      "description": "Privacy-first SQL schema, zero-downtime migration lock, index advisor, and PII/DSN redaction studio running 100% in the visitor browser. Deterministic code computes findings; the model explains and plans.",
+      "tags": [
+        "sql",
+        "database",
+        "migrations",
+        "security",
+        "privacy",
+        "developer-tools",
+        "mvp-0.3"
+      ],
+      "sample_queries": [
+        "Audit the current SQL schema for zero-downtime migration lock hazards and missing foreign-key indexes.",
+        "Generate an expand-and-contract safe rewrite for the highest severity lock issues.",
+        "Redact any DSNs, credentials, or PII literals before sharing a summary with a peer agent.",
+        "Seal a SHA-256 + ECDSA P-256 audit receipt for this database review."
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": false,
+    "byok_router": "https://api.otari.ai/api/v1"
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "Deny-by-default egress policy. Contacts external peer origins only after explicit visitor approval on the Consent Card. BYOK keys and sly_data redaction maps never leave the caller router/browser."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "queryguard",
+    "front_man": "queryguard_architect",
+    "available": false,
+    "reason": "Static zero-backend bundle. Cross-origin callers use the read-only MessageChannel action bridge."
+  },
+  "theme": {
+    "primary": "#10b981"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "queryguard",
+        "front_man": "queryguard_architect",
+        "aliases": [
+          "queryguard",
+          "queryguard_architect",
+          "sql_auditor"
+        ],
+        "url": "queryguard"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "callerOrigins": [
+      "*"
+    ],
+    "agentTools": [
+      "audit_sql_schema",
+      "analyze_migration_locks",
+      "redact_sql_payload",
+      "save_audit_receipt"
+    ]
+  }
+}
