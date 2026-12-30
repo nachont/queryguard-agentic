@@ -69,17 +69,17 @@ function renderMarkdownLight(md) {
 }
 
 // --- Tabs ---
-document.querySelectorAll('.tab').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const id = btn.dataset.tab;
-    document.querySelectorAll('.tab').forEach((t) => {
-      const on = t.dataset.tab === id;
-      t.classList.toggle('active', on);
-      t.setAttribute('aria-selected', String(on));
-    });
-    document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${id}`));
-    if (id === 'graph' && currentAnalysis) renderErGraph(currentAnalysis.graph);
+function activateTab(id) {
+  document.querySelectorAll('.tab').forEach((t) => {
+    const on = t.dataset.tab === id;
+    t.classList.toggle('active', on);
+    t.setAttribute('aria-selected', String(on));
   });
+  document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${id}`));
+  if (id === 'graph' && currentAnalysis) renderErGraph(currentAnalysis.graph);
+}
+document.querySelectorAll('.tab').forEach((btn) => {
+  btn.addEventListener('click', () => activateTab(btn.dataset.tab));
 });
 
 // --- Theme toggle ---
@@ -603,6 +603,7 @@ function appendChat(role, html) {
 
 async function submitChat(query) {
   if (!query.trim() || !runtime) return;
+  activateTab('agents');
   appendChat('user', escapeHtml(query));
   const res = await runtime.run(query, {
     sql: $('sqlEditor').value,
@@ -702,28 +703,46 @@ async function runSpecSelfTest() {
   `).join('');
 }
 
-// --- Live MessageChannel Action Bridge Probe ---
+// --- Live MessageChannel Action Bridge Probe (nsdeploy-actions-v1) ---
 $('probeBridgeBtn').addEventListener('click', () => {
   const frame = $('bridgeFrame');
   const log = $('bridgeLog');
-  const ch = new MessageChannel();
   const lines = [];
   const push = (s) => { lines.push(s); log.textContent = lines.join('\n'); };
+  const protocol = 'nsdeploy-actions-v1';
 
-  ch.port1.onmessage = (e) => {
-    const d = e.data;
-    if (d.type === 'queryguard:ready') {
-      push(`[READY] Exposed read-only actions: ${d.actions.join(', ')}`);
-      ch.port1.postMessage({ id: 1, type: 'queryguard:call', action: 'redact_sql_payload', args: { sql: "SELECT * FROM users WHERE email='alice@corp.test';" } });
-      ch.port1.postMessage({ id: 2, type: 'queryguard:call', action: 'save_audit_receipt', args: {} });
-    } else if (d.id === 1) {
-      push(`[READ OK] redact_sql_payload → redactionCount=${d.result.redactionCount} · "${d.result.redactedSql}"`);
-    } else if (d.id === 2) {
-      push(`[FAIL-CLOSED OK] write action rejected cross-origin → ${d.error}`);
+  push('[CONNECTING] Waiting for nsdeploy-actions-v1 "ready" from ./bridge/action-bridge.html ...');
+
+  const connectWithPort = () => {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = (e) => {
+      const d = e.data;
+      if (d.id === 1 && d.ok) {
+        push(`[CATALOG OK] Exposed read-only actions: ${d.value.map((a) => `${a.name} (${a.effect})`).join(', ')}`);
+      } else if (d.id === 2 && d.ok) {
+        push(`[READ OK] redact_sql_payload → redactionCount=${d.value.redactionCount} · "${d.value.redactedSql}"`);
+      } else if (d.id === 3 && !d.ok) {
+        push(`[FAIL-CLOSED OK] write action rejected cross-origin → ${d.error}`);
+      } else if (!d.ok) {
+        push(`[ERROR id=${d.id}] ${d.error}`);
+      }
+    };
+    frame.contentWindow.postMessage({ protocol, type: 'connect' }, location.origin, [ch.port2]);
+    ch.port1.postMessage({ id: 1, type: 'catalog' });
+    ch.port1.postMessage({ id: 2, type: 'execute', requestId: `probe-read-${Date.now()}`, name: 'redact_sql_payload', args: { sql: "SELECT * FROM users WHERE email='alice@corp.test';" } });
+    ch.port1.postMessage({ id: 3, type: 'execute', requestId: `probe-write-${Date.now()}`, name: 'save_audit_receipt', args: {} });
+  };
+
+  const onReady = (ev) => {
+    if (ev.source === frame.contentWindow && ev.data?.protocol === protocol && ev.data?.type === 'ready') {
+      window.removeEventListener('message', onReady);
+      push('[READY] Received standard nsdeploy-actions-v1 ready handshake.');
+      connectWithPort();
     }
   };
-  push('[CONNECTING] Transferring MessageChannel port to ./bridge/action-bridge.html ...');
-  frame.contentWindow.postMessage({ type: 'queryguard:connect' }, '*', [ch.port2]);
+  window.addEventListener('message', onReady);
+  // Reload bridge frame so ready handshake always fires immediately even if already loaded
+  frame.src = `./bridge/action-bridge.html?t=${Date.now()}`;
 });
 
 // --- Live External Peer Manifest Probe (Consent-Gated) ---
