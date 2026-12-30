@@ -2,63 +2,129 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>QueryGuard Action Bridge (MVP Profile 0.3)</title>
+  <meta name="robots" content="noindex" />
+  <title>QueryGuard Action Bridge (nsdeploy-actions-v1 / MVP Profile 0.3)</title>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
 </head>
 <body style="margin:0; font-family: ui-monospace, monospace; background:#0b1120; color:#94a3b8; font-size:11.5px; padding:10px 12px; display:flex; align-items:center; height:100vh; box-sizing:border-box; overflow:hidden;">
-  <div style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Action Bridge ready: <code>audit_sql_schema</code>, <code>analyze_migration_locks</code>, <code>redact_sql_payload</code> (read-only)</div>
+  <div style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Action Bridge ready (<code>nsdeploy-actions-v1</code>): <code>audit_sql_schema</code>, <code>analyze_migration_locks</code>, <code>redact_sql_payload</code> (read-only)</div>
   <script type="module">
     import { analyzeSql, redactSql } from '../engine/sql-analyzer.js';
 
-    const READONLY_ACTIONS = {
-      audit_sql_schema: (args = {}) => {
-        if (typeof args.sql !== 'string') throw new Error('Expected string parameter "sql".');
-        const res = analyzeSql(args.sql, { dialect: args.dialect || 'postgresql' });
-        const { _slyData, ...safe } = res;
-        return safe;
+    const PROTOCOL = 'nsdeploy-actions-v1';
+
+    const CATALOG = [
+      {
+        name: 'audit_sql_schema',
+        description: 'Analyze SQL DDL, migrations, or queries locally and return deterministic risk score, findings, indexes, and ER graph (raw SQL never leaves the browser).',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            sql: { type: 'string', description: 'SQL text to audit.' },
+            dialect: { type: 'string', enum: ['postgresql', 'mysql', 'sqlite'] }
+          },
+          required: ['sql']
+        },
+        effect: 'read',
+        availability: 'any',
+        slyData: { reads: [], writes: [] },
+        execute: (args = {}) => {
+          if (typeof args.sql !== 'string') throw new Error('Expected string parameter "sql".');
+          const res = analyzeSql(args.sql, { dialect: args.dialect || 'postgresql' });
+          const { _slyData, ...safe } = res;
+          return safe;
+        }
       },
-      analyze_migration_locks: (args = {}) => {
-        if (typeof args.sql !== 'string') throw new Error('Expected string parameter "sql".');
-        const res = analyzeSql(args.sql, { dialect: args.dialect || 'postgresql' });
-        return {
-          dialect: res.dialect,
-          peakLock: res.peakLock,
-          lockEvents: res.lockEvents,
-          safeRewrites: res.safeRewrites
-        };
+      {
+        name: 'analyze_migration_locks',
+        description: 'Inspect DDL statements for PostgreSQL/MySQL lock contention and emit zero-downtime expand-and-contract rewrites.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            sql: { type: 'string', description: 'SQL migration text.' },
+            dialect: { type: 'string', enum: ['postgresql', 'mysql', 'sqlite'] }
+          },
+          required: ['sql']
+        },
+        effect: 'read',
+        availability: 'any',
+        slyData: { reads: [], writes: [] },
+        execute: (args = {}) => {
+          if (typeof args.sql !== 'string') throw new Error('Expected string parameter "sql".');
+          const res = analyzeSql(args.sql, { dialect: args.dialect || 'postgresql' });
+          return {
+            dialect: res.dialect,
+            peakLock: res.peakLock,
+            lockEvents: res.lockEvents,
+            safeRewrites: res.safeRewrites
+          };
+        }
       },
-      redact_sql_payload: (args = {}) => {
-        if (typeof args.sql !== 'string') throw new Error('Expected string parameter "sql".');
-        const r = redactSql(args.sql, { preserveSchema: args.preserveSchema !== false });
-        return {
-          redactedSql: r.redactedSql,
-          redactionCount: r.redactionCount,
-          redactions: r.redactions
-        };
+      {
+        name: 'redact_sql_payload',
+        description: 'Scrub DSNs, API keys, JWTs, emails, IPs, SSNs, cards, and hardcoded secrets from SQL before sharing with any external model or peer.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            sql: { type: 'string', description: 'SQL text to redact.' },
+            preserveSchema: { type: 'boolean' }
+          },
+          required: ['sql']
+        },
+        effect: 'read',
+        availability: 'any',
+        slyData: { reads: [], writes: [] },
+        execute: (args = {}) => {
+          if (typeof args.sql !== 'string') throw new Error('Expected string parameter "sql".');
+          const r = redactSql(args.sql, { preserveSchema: args.preserveSchema !== false });
+          return {
+            redactedSql: r.redactedSql,
+            redactionCount: r.redactionCount,
+            redactions: r.redactions
+          };
+        }
+      }
+    ];
+
+    const byName = new Map(CATALOG.map((item) => [item.name, item]));
+    const peer = window.opener || (window.parent !== window ? window.parent : null);
+
+    let connected = false;
+    const sendReady = () => {
+      if (!connected && peer) {
+        // Readiness signal only, zero data disclosed.
+        peer.postMessage({ protocol: PROTOCOL, type: 'ready' }, '*');
       }
     };
 
-    function dispatchMessage(msg) {
-      if (!msg || typeof msg !== 'object') {
-        return { ok: false, error: 'Malformed bridge request.' };
-      }
+    const readyTimer = peer ? setInterval(sendReady, 250) : null;
+    sendReady();
+    window.addEventListener('pagehide', () => { if (readyTimer) clearInterval(readyTimer); }, { once: true });
+
+    function publicCatalog() {
+      return CATALOG.map(({ name, description, inputSchema, effect, availability, slyData }) => ({
+        name, description, inputSchema, effect, availability, slyData
+      }));
+    }
+
+    function dispatchLegacy(msg) {
+      if (!msg || typeof msg !== 'object') return { ok: false, error: 'Malformed bridge request.' };
       if (msg.type === 'queryguard:list_actions') {
         return {
           ok: true,
-          protocol: 'nsdeploy-action-bridge/v1',
+          protocol: PROTOCOL,
           network: 'queryguard',
           callerOrigins: ['*'],
-          actions: Object.keys(READONLY_ACTIONS).map((name) => ({ name, effect: 'read' }))
+          actions: CATALOG.map((a) => ({ name: a.name, effect: a.effect }))
         };
       }
       if (msg.type === 'queryguard:call') {
-        const fn = READONLY_ACTIONS[msg.action];
-        if (!fn) {
+        const entry = byName.get(msg.action);
+        if (!entry) {
           return { ok: false, id: msg.id, error: `Action "${msg.action}" is not exposed (fail-closed; writes cannot run cross-origin).` };
         }
         try {
-          const result = fn(msg.args || {});
-          return { ok: true, id: msg.id, action: msg.action, result };
+          return { ok: true, id: msg.id, action: msg.action, result: entry.execute(msg.args || {}) };
         } catch (err) {
           return { ok: false, id: msg.id, error: err.message };
         }
@@ -66,19 +132,61 @@
       return { ok: false, id: msg.id, error: `Unknown message type "${msg.type}".` };
     }
 
-    // Support both MessageChannel (port-transferred) and standard postMessage
-    window.addEventListener('message', (event) => {
+    window.addEventListener('message', async (event) => {
       const data = event.data;
       if (!data || typeof data !== 'object') return;
+
+      // Standard nsdeploy-actions-v1 handshake & MessageChannel RPC
+      if (!connected && peer && event.source === peer && event.origin !== 'null' && data.protocol === PROTOCOL && data.type === 'connect' && event.ports && event.ports.length === 1) {
+        connected = true;
+        if (readyTimer) clearInterval(readyTimer);
+        const port = event.ports[0];
+        const seen = new Set();
+        let busy = false;
+        port.onmessage = async ({ data: req }) => {
+          const id = req?.id;
+          if (!Number.isSafeInteger(id)) return;
+          try {
+            if (req.type === 'catalog') {
+              port.postMessage({ id, ok: true, value: publicCatalog() });
+              return;
+            }
+            if (req.type !== 'execute' || busy) {
+              throw new Error('Invalid or concurrent action request.');
+            }
+            const entry = byName.get(req.name);
+            if (!entry) {
+              throw new Error(`Action "${req.name}" is not exposed to cross-origin callers (fail-closed; writes cannot run cross-origin).`);
+            }
+            if (typeof req.requestId !== 'string' || req.requestId.length > 200 || seen.has(req.requestId)) {
+              throw new Error('Invalid or repeated request ID.');
+            }
+            busy = true;
+            try {
+              seen.add(req.requestId);
+              const value = await entry.execute(req.args || {});
+              port.postMessage({ id, ok: true, value });
+            } finally {
+              busy = false;
+            }
+          } catch (err) {
+            port.postMessage({ id, ok: false, error: String(err?.message || err) });
+          }
+        };
+        port.start();
+        return;
+      }
+
+      // Backwards-compatible legacy handshake for older QueryGuard callers
       if (data.type === 'queryguard:connect' && event.ports && event.ports[0]) {
         const port = event.ports[0];
-        port.onmessage = (e) => port.postMessage(dispatchMessage(e.data));
+        port.onmessage = (e) => port.postMessage(dispatchLegacy(e.data));
         port.start();
-        port.postMessage({ ok: true, type: 'queryguard:ready', actions: Object.keys(READONLY_ACTIONS) });
+        port.postMessage({ ok: true, type: 'queryguard:ready', actions: CATALOG.map((a) => a.name) });
         return;
       }
       if (typeof data.type === 'string' && data.type.startsWith('queryguard:')) {
-        const reply = dispatchMessage(data);
+        const reply = dispatchLegacy(data);
         if (event.source && typeof event.source.postMessage === 'function') {
           event.source.postMessage(reply, event.origin === 'null' ? '*' : event.origin);
         }
