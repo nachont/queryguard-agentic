@@ -367,45 +367,99 @@ export class QueryGuardRuntime {
     if (profile.apiKey) headers.Authorization = `Bearer ${profile.apiKey}`;
 
     const endpoint = `${profile.baseUrl}/chat/completions`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30000);
+    const toolDefs = [...this.localActions.entries()].map(([name, spec]) => ({
+      type: 'function',
+      function: {
+        name,
+        description: spec.purpose || `QueryGuard local action ${name} (effect: ${spec.effect})`,
+        parameters: spec.inputSchema || { type: 'object', properties: {} }
+      }
+    }));
+
+    const messages = [
+      { role: 'system', content: systemPrompt },
+      {
+        role: 'user',
+        content: `User request: ${userQuery}\n\nDeterministic audit facts:\n${JSON.stringify(groundedSummary, null, 2)}\n\nRedacted SQL:\n\`\`\`sql\n${redaction.redactedSql}\n\`\`\``
+      }
+    ];
+
+    const maxTurns = Math.min(this.maxSteps, 6);
 
     try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers,
-        signal: controller.signal,
-        body: JSON.stringify({
-          model: profile.model,
-          temperature: 0.1,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            {
-              role: 'user',
-              content: `User request: ${userQuery}\n\nDeterministic audit facts:\n${JSON.stringify(groundedSummary, null, 2)}\n\nRedacted SQL:\n\`\`\`sql\n${redaction.redactedSql}\n\`\`\``
-            }
-          ]
-        })
-      });
-      clearTimeout(timer);
+      let lastModel = profile.model;
+      for (let step = 0; step < maxTurns; step++) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 30000);
+        let res;
+        try {
+          res = await fetch(endpoint, {
+            method: 'POST',
+            headers,
+            signal: controller.signal,
+            body: JSON.stringify({
+              model: profile.model,
+              temperature: 0.1,
+              stream: false,
+              tools: toolDefs,
+              tool_choice: 'auto',
+              messages
+            })
+          });
+        } finally {
+          clearTimeout(timer);
+        }
 
-      if (!res.ok) {
-        const errText = await res.text().catch(() => '');
-        throw new Error(`HTTP ${res.status} from ${new URL(profile.baseUrl).origin}: ${errText.slice(0, 180)}`);
+        if (!res.ok) {
+          const errText = await res.text().catch(() => '');
+          throw new Error(`HTTP ${res.status} from ${new URL(profile.baseUrl).origin}: ${errText.slice(0, 180)}`);
+        }
+        const data = await res.json();
+        lastModel = data?.model || profile.model;
+        const msg = data?.choices?.[0]?.message;
+        if (!msg) throw new Error('Model returned no assistant message.');
+
+        const toolCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+        if (toolCalls.length === 0) {
+          const text = msg.content || '(Empty response from model)';
+          this.emitTrace({ agent: 'queryguard_architect', kind: 'done', title: `Completed via ${lastModel}`, detail: `BYOK key never exposed to peers or traces.` });
+          return {
+            mode: 'byok',
+            model: lastModel,
+            routerOrigin: new URL(profile.baseUrl).origin,
+            answer: text,
+            analysis
+          };
+        }
+
+        messages.push({ role: 'assistant', content: msg.content ?? null, tool_calls: toolCalls });
+
+        for (const tc of toolCalls) {
+          const rawName = tc?.function?.name || '';
+          const mappedName = this.localActions.has(rawName)
+            ? rawName
+            : this.localActions.has(rawName.replace(/^website_/, ''))
+              ? rawName.replace(/^website_/, '')
+              : rawName;
+          let parsedArgs = {};
+          try {
+            parsedArgs = typeof tc?.function?.arguments === 'string' && tc.function.arguments.trim()
+              ? JSON.parse(tc.function.arguments)
+              : (tc?.function?.arguments || {});
+          } catch {
+            parsedArgs = {};
+          }
+          const outcome = await this.callLocalAction(mappedName, parsedArgs);
+          messages.push({
+            role: 'tool',
+            tool_call_id: tc.id || `call_${step}_${mappedName}`,
+            content: JSON.stringify(outcome)
+          });
+        }
       }
-      const data = await res.json();
-      const text = data?.choices?.[0]?.message?.content || '(Empty response from model)';
-      this.emitTrace({ agent: 'queryguard_architect', kind: 'done', title: `Completed via ${profile.model}`, detail: `BYOK key never exposed to peers or traces.` });
 
-      return {
-        mode: 'byok',
-        model: profile.model,
-        routerOrigin: new URL(profile.baseUrl).origin,
-        answer: text,
-        analysis
-      };
+      throw new Error(`Reached bounded tool-call limit (${maxTurns} turns) without a final answer.`);
     } catch (err) {
-      clearTimeout(timer);
       this.emitTrace({ agent: 'runtime', kind: 'error', title: 'BYOK request failed (fail-closed)', detail: err.message });
       const fallback = this._runDeterministic(userQuery, analysis, redaction);
       fallback.byokError = err.message;
@@ -465,7 +519,7 @@ export class QueryGuardRuntime {
       parts.push(``);
     }
     if (!analysis.findings.length) {
-      parts.push(`✅ No static hazards detected across all 20 deterministic rules.`);
+      parts.push(`✅ No static hazards detected across all 28 deterministic rules.`);
     }
 
     parts.push(`> *Tip: Connect any BYOK router (Otari, OpenRouter, Gemini, or local Ollama) above for free-form conversational reasoning using the exact same grounded JSON facts.*`);
