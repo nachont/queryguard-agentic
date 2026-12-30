@@ -127,6 +127,20 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .tab-panel.active { display: block; animation: fadeIn 0.18s ease; }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 
+/* Persistent Quick Agent & BYOK Dock */
+.agent-dock {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  padding: 10px 14px; margin-bottom: 16px;
+}
+.agent-dock-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+}
+.agent-dock-select { max-width: 190px; font-size: 12px; }
+.agent-dock-key { width: 170px; font-size: 12px; }
+.agent-dock-chat {
+  display: flex; align-items: center; gap: 6px; flex: 1; min-width: 260px; margin: 0;
+}
+
 /* Cards & Grids */
 .card {
   background: var(--bg-panel); border: 1px solid var(--border);
